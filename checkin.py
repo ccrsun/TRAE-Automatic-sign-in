@@ -11,7 +11,8 @@ Trae 每日签到脚本（GitHub Actions 版）
 依赖：仅标准库，无第三方依赖。
 
 环境变量：
-  TRAE_SESSION        账号 1 的 X-Cloudide-Session Cookie（必填；后端兼容单账号部署）
+  TRAE_SESSION        账号 1 的 X-Cloudide-Session Cookie（与 TRAE_JWT 二选一）
+  TRAE_JWT            账号 1 的现成 JWT（可选；设置后跳过 GetUserToken，仅 8 小时有效）
   TRAE_DEVICE_ID      账号 1 的 x-device-id，16 位数字（选填，缺省随机）
   TRAE_SESSION_N      第 N(N≥2) 个账号的会话 Cookie；缺失即停止读取更多账号
   TRAE_DEVICE_ID_N    第 N 个账号的 x-device-id（选填，缺省随机）
@@ -123,10 +124,14 @@ def beijing_now_str():
 
 def iter_sessions():
     """按顺序产出 (账号序号, session, device_id)。账号 1 读 TRAE_SESSION；
-    之后依次读 TRAE_SESSION_2, TRAE_SESSION_3… 直到缺空为止。"""
+    之后依次读 TRAE_SESSION_2, TRAE_SESSION_3… 直到缺空为止。
+    账号 1 也可用 TRAE_JWT 直接提供现成 JWT。"""
     s = os.environ.get("TRAE_SESSION", "").strip()
     if s:
         yield 1, s, os.environ.get("TRAE_DEVICE_ID", "").strip()
+    elif os.environ.get("TRAE_JWT", "").strip():
+        # 以 jwt: 前缀标记为现成 JWT，main 中据此跳过换票
+        yield 1, "jwt:" + os.environ["TRAE_JWT"].strip(), os.environ.get("TRAE_DEVICE_ID", "").strip()
     n = 2
     while True:
         s = os.environ.get("TRAE_SESSION_%d" % n, "").strip()
@@ -157,8 +162,12 @@ def main():
         device_id = device_id or random_device_id()
         print("[%s] device_id=%s" % (name, device_id))
         try:
-            token = get_token(session)
-            print("[%s] 已换取新 JWT，长度=%d" % (name, len(token)))
+            if session.startswith("jwt:"):
+                token = session[4:]
+                print("[%s] 使用现成 JWT，长度=%d" % (name, len(token)))
+            else:
+                token = get_token(session)
+                print("[%s] 已换取新 JWT，长度=%d" % (name, len(token)))
             result = checkin(token, device_id)
             body = result["body"]
             code = body.get("code", -1)
